@@ -35,6 +35,25 @@ export function hold(key: string, version = 1, opts: { begin?: number; end?: num
     String(opts.begin ?? 114), String(opts.end ?? 145), "Projector review"];
 }
 
+export function show(key: string, version = 1, opts: {
+  film?: string; edition?: string; district?: string; use?: string; begin?: number;
+  end?: number; grant?: string;
+} = {}) {
+  return ["EVENT", key, String(version), opts.film ?? "Reeds", opts.edition ?? "Full",
+    opts.district ?? "River", opts.use ?? "public", String(opts.begin ?? 105),
+    String(opts.end ?? 135), opts.grant ?? "RiverOne"];
+}
+
+export function renewal(key: string, version = 1, continues: string, opts: {
+  film?: string; edition?: string; district?: string; track?: string; use?: string; begin?: number;
+  end?: number; seats?: number; count?: number; note?: string;
+} = {}) {
+  return [...grant(key, version, opts), continues];
+}
+
+export const cancelShow = (key: string, version: number) =>
+  ["CANCEL", key, String(version), "show", "Event withdrawn"];
+
 export const cancel = (key: string, version: number, target = "grant") =>
   ["CANCEL", key, String(version), target, "Written cancellation"];
 

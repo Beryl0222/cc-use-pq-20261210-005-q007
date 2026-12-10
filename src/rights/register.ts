@@ -1,7 +1,7 @@
 import type { Delivery, Origin, Source } from "../exchange/delivery.js";
 import { distinct,order } from "./check.js";
 import { findEdition,type Policy } from "./catalogue.js";
-import { filing,reference,scope,type Filing,type Grant,type Hold } from "./filings.js";
+import { filing,reference,scope,type Filing,type Grant,type Hold,type Show } from "./filings.js";
 
 interface Reported {
   file:string; partner:string|null; delivery:string|null; received:number|null;
@@ -85,8 +85,9 @@ function qualified(policy:Policy,deliveries:Delivery[]) {
 
 interface Position {
   last:Filing;
-  live:Grant|Hold|null;
+  live:Grant|Hold|Show|null;
   originalScope:string;
+  supersededBy?:string;
 }
 
 function attempt(row:Filing) {
@@ -109,6 +110,18 @@ export function replay(policy:Policy,files:Source[],cutoff:number) {
   const {rows,decisions}=qualified(policy,received.valid);
   const races=contests(rows);
   const state=new Map<string,Position>();
+  const superseded=new Set<string>();
+  // A grant that currently authorizes new screenings: filed, not cancelled, not continued.
+  const liveGrant=(partner:string,key:string):Grant|null => {
+    const ref=[partner,"grant",key].join("/");
+    const position=state.get(ref);
+    return position?.live?.kind==="grant"&&!superseded.has(ref)?position.live:null;
+  };
+  // A grant record that event confirmations may settle against, including one already renewed.
+  const grantRecord=(partner:string,key:string):Grant|null => {
+    const position=state.get([partner,"grant",key].join("/"));
+    return position?.last.kind==="grant"?position.last:null;
+  };
   for (const row of rows) {
     const ref=reference(row);
     const before=state.get(ref);
@@ -120,18 +133,44 @@ export function replay(policy:Policy,files:Source[],cutoff:number) {
     } else if (row.version!==(before?.last.version??0)+1) outcome="gap";
     else if (row.kind==="cancel" && !before?.live) outcome="missing_target";
     else if (row.kind!=="cancel" && before && before.originalScope!==scope(row)) outcome="changed_scope";
+    else if (row.kind==="grant" && row.continues!==undefined &&
+        !liveGrant(row.origin.partner,row.continues)) {
+      // The continued authorization must be the currently live grant: a missing, cancelled or
+      // already-renewed grant cannot be continued again.
+      outcome="renewal_without_origin";
+    }
+    else if (row.kind==="show" &&
+        !grantRecord(row.origin.partner,row.grant)) {
+      outcome="show_without_grant";
+    }
     else {
       outcome=row.kind==="cancel"?"cancelled":before?"revised":"applied";
       state.set(ref,{last:row,live:row.kind==="cancel"?null:row,
-        originalScope:before?.originalScope??scope(row as Grant|Hold)});
+        originalScope:before?.originalScope??scope(row as Grant|Hold|Show)});
+      if (row.kind==="grant"&&row.continues!==undefined) {
+        const origin=[row.origin.partner,"grant",row.continues].join("/");
+        superseded.add(origin);
+        const position=state.get(origin)!;
+        position.supersededBy=ref;
+        decisions.push({ref:origin,received:row.received,origin:position.last.origin,
+          outcome:"superseded",detail:ref});
+      }
     }
     decisions.push({...detail,outcome});
   }
   decisions.sort((a,b)=>a.received-b.received||order(a.origin.file,b.origin.file)||a.origin.start-b.origin.start);
   const current=[...state.values()].flatMap(row=>row.live?[row.live]:[]);
+  const grants=current.filter((row):row is Grant=>row.kind==="grant"
+    &&!superseded.has(reference(row)));
+  const retired=[...superseded].flatMap(ref=>{
+    const position=state.get(ref)!;
+    return position.last.kind==="grant"?[position.last]:[];
+  });
   return {sources:received.all,loose:received.loose,decisions,
-    grants:current.filter((row):row is Grant=>row.kind==="grant"),
-    holds:current.filter((row):row is Hold=>row.kind==="hold")};
+    grants,
+    superseded:retired,
+    holds:current.filter((row):row is Hold=>row.kind==="hold"),
+    shows:current.filter((row):row is Show=>row.kind==="show")};
 }
 
 export type Registry=ReturnType<typeof replay>;

@@ -45,6 +45,20 @@ export async function compare(beforePath: string, afterPath: string) {
     const newCount = newUsed.get(reference) ?? 0;
     if (oldCount !== newCount) licenceUsage.push({ reference, before: oldCount, after: newCount });
   }
+  const oldCarry = new Map(before.report.carryover.map(row => [row.renewal, row]));
+  const newCarry = new Map(after.report.carryover.map(row => [row.renewal, row]));
+  const carryover = [];
+  for (const renewal of [...new Set([...oldCarry.keys(), ...newCarry.keys()])].sort(order)) {
+    const a = oldCarry.get(renewal);
+    const b = newCarry.get(renewal);
+    if (a && b && fingerprint(a) === fingerprint(b)) continue;
+    carryover.push({
+      renewal,
+      change: !a ? "added" : !b ? "removed" : "recomputed",
+      before: a ? { continues: a.continues, carried: a.carried, remaining: a.remaining } : null,
+      after: b ? { continues: b.continues, carried: b.carried, remaining: b.remaining } : null,
+    });
+  }
   return {
     from: { checksum: before.checksum, cutoff: before.report.cutoff },
     to: { checksum: after.checksum, cutoff: after.report.cutoff },
@@ -52,6 +66,7 @@ export async function compare(beforePath: string, afterPath: string) {
     programmeChanged: before.report.inputs.programme !== after.report.inputs.programme,
     screenings,
     licenceUsage,
+    carryover,
     intake: intakeChanges(before.report, after.report),
   };
 }

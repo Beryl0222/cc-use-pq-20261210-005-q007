@@ -38,6 +38,28 @@ function decisionOrigins(decision: Decision) {
   return [...found.values()].sort((a, b) => order(a.file, b.file) || a.start - b.start);
 }
 
+function carryoverOrigins(report: Report, decision: Decision) {
+  const found = new Map<string, Origin>();
+  const touched = new Set<string>();
+  for (const attempt of decision.attempts) {
+    for (const holder of attempt.holders ?? []) {
+      for (const candidate of holder.candidates) {
+        if (candidate.opening) touched.add(candidate.reference);
+      }
+    }
+  }
+  for (const row of report.carryover) {
+    if (!touched.has(row.renewal)) continue;
+    const origins = [row.origin, row.continuedOrigin, ...row.shows.map(show => show.origin)];
+    for (const value of origins) {
+      const origin = originIdentity(value);
+      const key = [origin.file, origin.start, origin.end, origin.sha].join("/");
+      found.set(key, origin);
+    }
+  }
+  return [...found.values()].sort((a, b) => order(a.file, b.file) || a.start - b.start);
+}
+
 async function readEvidence(path: string, origins: Origin[], expected: Report["inputs"]["files"][number]) {
   const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
@@ -79,7 +101,7 @@ export async function evidence(reportPath: string, manifestPath: string, request
   const inputs = new Map(catalog.map(row => [row.label, row.file]));
   const inventory = new Map(sealed.report.inputs.files.map(row => [row.label, row]));
   const byFile = new Map<string, Origin[]>();
-  for (const origin of decisionOrigins(decision)) {
+  for (const origin of [...decisionOrigins(decision), ...carryoverOrigins(sealed.report, decision)]) {
     const group = byFile.get(origin.file) ?? [];
     group.push(origin);
     byFile.set(origin.file, group);

@@ -87,5 +87,5 @@ export function allocate(policy: Policy, programme: Programme, registry: Registr
       break;
     }
   }
-  return { decisions, usage: desk.usage() };
+  return { decisions, usage: desk.usage(), carryover: desk.carryover() };
 }
