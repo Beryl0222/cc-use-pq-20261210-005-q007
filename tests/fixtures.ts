@@ -38,6 +38,25 @@ export function hold(key: string, version = 1, opts: { begin?: number; end?: num
 export const cancel = (key: string, version: number, target = "grant") =>
   ["CANCEL", key, String(version), target, "Written cancellation"];
 
+export function confirmRow(event: string, grant: string, version = 1, opts: {
+  film?: string; edition?: string; district?: string; track?: string; use?: string; begin?: number; end?: number;
+  note?: string;
+} = {}) {
+  return ["CONFIRM", event, String(version), grant, opts.film ?? "Reeds", opts.edition ?? "Full",
+    opts.district ?? "River", opts.track ?? "main", opts.use ?? "public",
+    String(opts.begin ?? 110), String(opts.end ?? 140), opts.note ?? "Held as scheduled"];
+}
+
+export function renew(key: string, version = 1, opts: {
+  film?: string; edition?: string; district?: string; track?: string; use?: string; begin?: number;
+  end?: number; seats?: number; count?: number; note?: string; prior?: string;
+} = {}) {
+  return ["RENEW", key, String(version), opts.film ?? "Reeds", opts.edition ?? "Full",
+    opts.district ?? "River", opts.track ?? "main", opts.use ?? "public", String(opts.begin ?? 300),
+    String(opts.end ?? 490), String(opts.seats ?? 40), String(opts.count ?? 3),
+    opts.note ?? "Next season renewal", opts.prior ?? "-"];
+}
+
 export const delivery = (partner: string, id: string, received: number, rows: string[][], ending = "\r\n") =>
   pack({ partner, id, received }, rows, ending);
 

@@ -1,9 +1,15 @@
 import type { Origin } from "../exchange/delivery.js";
 import { contains, intersects } from "../rights/catalogue.js";
 import { order } from "../rights/check.js";
-import { reference, type Grant, type Hold } from "../rights/filings.js";
+import { reference, type Grant, type Hold, type Renew } from "../rights/filings.js";
 import type { Registry } from "../rights/register.js";
 import type { Request, Slot } from "./requests.js";
+
+export interface CarryEvidence {
+  prior: string;
+  remaining: number;
+  vouchers: { event: string; origin: Origin }[];
+}
 
 export interface GrantEvidence {
   holder: string;
@@ -12,6 +18,7 @@ export interface GrantEvidence {
   allowance: number;
   used: number;
   origin: Origin;
+  carry?: CarryEvidence;
 }
 
 export interface HoldEvidence {
@@ -27,14 +34,20 @@ export interface HolderResult {
   selected?: GrantEvidence;
 }
 
+interface UsableGrant {
+  row: Grant | Renew;
+  reference: string;
+  carry?: CarryEvidence;
+}
+
 function key(film: string, edition: string, district: string, purpose: string) {
   return [film, edition, district, purpose].join("/");
 }
 
-function group<T extends Grant | Hold>(rows: readonly T[]) {
-  const result = new Map<string, T[]>();
+function group(rows: readonly UsableGrant[]) {
+  const result = new Map<string, UsableGrant[]>();
   for (const row of rows) {
-    const location = key(row.film, row.edition, row.district, row.use);
+    const location = key(row.row.film, row.row.edition, row.row.district, row.row.use);
     const current = result.get(location) ?? [];
     current.push(row);
     result.set(location, current);
@@ -42,37 +55,61 @@ function group<T extends Grant | Hold>(rows: readonly T[]) {
   return result;
 }
 
-function grantOrder(a: Grant, b: Grant) {
-  return a.end - b.end || b.begin - a.begin || a.seats - b.seats ||
-    order(reference(a), reference(b));
+function grantOrder(a: UsableGrant, b: UsableGrant) {
+  return a.row.end - b.row.end || b.row.begin - b.row.begin || a.row.seats - b.row.seats ||
+    order(a.reference, b.reference);
 }
 
 export class LicenceDesk {
-  private readonly grants: Map<string, Grant[]>;
+  private readonly grants: Map<string, UsableGrant[]>;
   private readonly holds: Map<string, Hold[]>;
   private readonly usages = new Map<string, number>();
 
   constructor(registry: Registry) {
-    this.grants = group(registry.grants);
-    this.holds = group(registry.holds);
+    const usable: UsableGrant[] = [
+      ...registry.grants.map((row): UsableGrant => ({ row, reference: reference(row) })),
+      ...registry.renewals.map((row): UsableGrant => {
+        const carried = registry.carryOver.find(item => item.renewal === reference(row));
+        return {
+          row,
+          reference: reference(row),
+          ...(carried ? {
+            carry: {
+              prior: carried.prior!,
+              remaining: carried.remaining,
+              vouchers: carried.vouchers.map(voucher => ({ event: voucher.event, origin: voucher.origin })),
+            },
+          } : {}),
+        };
+      }),
+    ];
+    this.grants = group(usable);
+    this.holds = new Map();
+    for (const row of registry.holds) {
+      const location = key(row.film, row.edition, row.district, row.use);
+      const current = this.holds.get(location) ?? [];
+      current.push(row);
+      this.holds.set(location, current);
+    }
   }
 
-  private evidence(row: Grant): GrantEvidence {
-    const ref = reference(row);
+  private evidence(item: UsableGrant): GrantEvidence {
+    const ref = item.reference;
     return {
-      holder: row.origin.partner,
+      holder: item.row.origin.partner,
       reference: ref,
-      version: row.version,
-      allowance: row.allowance,
+      version: item.row.version,
+      allowance: item.row.allowance,
       used: this.usages.get(ref) ?? 0,
-      origin: row.origin,
+      origin: item.row.origin,
+      ...(item.carry ? { carry: item.carry } : {}),
     };
   }
 
-  private holder(rows: Grant[], holder: string, slot: Slot, request: Request): HolderResult {
-    const scoped = rows.filter(row => row.origin.partner === holder && row.track === request.track);
-    const covering = scoped.filter(row => contains(row, slot));
-    const seating = covering.filter(row => row.seats >= request.seats).sort(grantOrder);
+  private holder(rows: UsableGrant[], holder: string, slot: Slot, request: Request): HolderResult {
+    const scoped = rows.filter(row => row.row.origin.partner === holder && row.row.track === request.track);
+    const covering = scoped.filter(row => contains(row.row, slot));
+    const seating = covering.filter(row => row.row.seats >= request.seats).sort(grantOrder);
     const viable = seating.map(row => this.evidence(row));
     const selected = viable.find(row => row.used < row.allowance);
     const reason = selected ? "covered" : !scoped.length ? "missing" : !covering.length ? "window" :
